@@ -783,6 +783,15 @@ export function ChatTreePanelBody(props: ChatTreePanelBodyProps) {
         .sort(),
     [tree, filterVisibleIds],
   );
+  // Every chat in this tree belongs to THIS epic, and mixed mode's host leg
+  // asks for the `home: local` partition per chat - which the host can only
+  // resolve with the chat's owning epic. Without the map those chats fall out
+  // of the local partition and their indicators silently read as clear.
+  const indicatorChatEpicIds = useMemo(
+    () =>
+      Object.fromEntries(indicatorChatIds.map((chatId) => [chatId, epicId])),
+    [indicatorChatIds, epicId],
+  );
   const epicSessionHostId = useEpicSessionHostId();
   const indicatorChatHostIds = useEpicNodeHostIds(indicatorChatIds);
   const indicatorScopes = useMemo(
@@ -1269,7 +1278,10 @@ export function ChatTreePanelBody(props: ChatTreePanelBodyProps) {
   }
 
   return (
-    <ChatIndicatorHostScopes scopes={indicatorScopes}>
+    <ChatIndicatorHostScopes
+      scopes={indicatorScopes}
+      chatEpicIds={indicatorChatEpicIds}
+    >
       <NotificationIndicatorSnapshot onChange={setNotificationIndicators} />
       <SidebarArchiveSupportedContext.Provider value={canArchive}>
         <SidebarChatSharingContext.Provider value={chatSharingValue}>

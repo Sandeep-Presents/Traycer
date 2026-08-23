@@ -161,6 +161,26 @@ function createStubReconnectEngine(): HostReconnectEngine {
 
 const EPIC_ID = "epic-1";
 const AGENT_ID = "agent-1";
+/**
+ * Both epochs open under the SAME host: this suite is about one host's client
+ * being replaced, which is exactly the case where the outgoing session's
+ * health used to stay readable. The store is keyed by host now, so every read
+ * below goes through that host's slice rather than a flat top-level field.
+ */
+const HOST_ID = "host-1";
+
+function hostSlice(): {
+  readonly connectionStatus: string;
+  readonly cloudSyncStatus: string | null;
+  readonly byEpic: ReadonlyMap<
+    string,
+    { readonly working: ReadonlySet<string> }
+  >;
+} {
+  const host = useAgentActivityStore.getState().byHost.get(HOST_ID);
+  if (host === undefined) throw new Error(`no activity slice for ${HOST_ID}`);
+  return host;
+}
 
 function driveToOpenAndConnected(session: StubSession): void {
   session.emitStatus("open", null);
@@ -188,6 +208,7 @@ describe("agent activity stream epoch handoff", () => {
     const reconnectEngine = createStubReconnectEngine();
 
     const disposeFirst = openAgentActivityStream(
+      HOST_ID,
       reconnectEngine,
       firstClient,
       null,
@@ -195,9 +216,9 @@ describe("agent activity stream epoch handoff", () => {
 
     driveToOpenAndConnected(firstSession);
 
-    expect(useAgentActivityStore.getState().connectionStatus).toBe("open");
-    expect(useAgentActivityStore.getState().cloudSyncStatus).toBe("connected");
-    expect(useAgentActivityStore.getState().byEpic.size).toBeGreaterThan(0);
+    expect(hostSlice().connectionStatus).toBe("open");
+    expect(hostSlice().cloudSyncStatus).toBe("connected");
+    expect(hostSlice().byEpic.size).toBeGreaterThan(0);
 
     disposeFirst();
 
@@ -209,12 +230,10 @@ describe("agent activity stream epoch handoff", () => {
     // The new epoch is opened, but its session is never driven - no frame,
     // no status change. Without the fix the store would still be reading
     // `open` / `connected` from the torn-down first session.
-    openAgentActivityStream(reconnectEngine, secondClient, null);
+    openAgentActivityStream(HOST_ID, reconnectEngine, secondClient, null);
 
-    expect(useAgentActivityStore.getState().connectionStatus).toBe(
-      "connecting",
-    );
-    expect(useAgentActivityStore.getState().cloudSyncStatus).toBeNull();
+    expect(hostSlice().connectionStatus).toBe("connecting");
+    expect(hostSlice().cloudSyncStatus).toBeNull();
   });
 
   it("the retired epoch leaves no live claim behind", () => {
@@ -222,19 +241,22 @@ describe("agent activity stream epoch handoff", () => {
     const client = new StubHostStreamClient(session, "host-stream-1");
     const reconnectEngine = createStubReconnectEngine();
 
-    const dispose = openAgentActivityStream(reconnectEngine, client, null);
+    const dispose = openAgentActivityStream(
+      HOST_ID,
+      reconnectEngine,
+      client,
+      null,
+    );
 
     driveToOpenAndConnected(session);
 
-    expect(useAgentActivityStore.getState().connectionStatus).toBe("open");
-    expect(useAgentActivityStore.getState().cloudSyncStatus).toBe("connected");
+    expect(hostSlice().connectionStatus).toBe("open");
+    expect(hostSlice().cloudSyncStatus).toBe("connected");
 
     dispose();
 
-    expect(useAgentActivityStore.getState().connectionStatus).toBe(
-      "connecting",
-    );
-    expect(useAgentActivityStore.getState().cloudSyncStatus).toBeNull();
+    expect(hostSlice().connectionStatus).toBe("connecting");
+    expect(hostSlice().cloudSyncStatus).toBeNull();
   });
 
   it("the per-user cloud union survives a stream replacement", () => {
@@ -243,6 +265,7 @@ describe("agent activity stream epoch handoff", () => {
     const reconnectEngine = createStubReconnectEngine();
 
     const disposeFirst = openAgentActivityStream(
+      HOST_ID,
       reconnectEngine,
       firstClient,
       null,
@@ -250,9 +273,9 @@ describe("agent activity stream epoch handoff", () => {
 
     driveToOpenAndConnected(firstSession);
 
-    expect(
-      useAgentActivityStore.getState().byEpic.get(EPIC_ID)?.working,
-    ).toEqual(new Set([AGENT_ID]));
+    expect(hostSlice().byEpic.get(EPIC_ID)?.working).toEqual(
+      new Set([AGENT_ID]),
+    );
 
     disposeFirst();
 
@@ -261,12 +284,12 @@ describe("agent activity stream epoch handoff", () => {
       secondSession,
       "host-stream-2",
     );
-    openAgentActivityStream(reconnectEngine, secondClient, null);
+    openAgentActivityStream(HOST_ID, reconnectEngine, secondClient, null);
 
     // `byEpic` is per-user, not per-stream-epoch: a host switch does not
     // clear it, only the health of the stream that reported it.
-    expect(
-      useAgentActivityStore.getState().byEpic.get(EPIC_ID)?.working,
-    ).toEqual(new Set([AGENT_ID]));
+    expect(hostSlice().byEpic.get(EPIC_ID)?.working).toEqual(
+      new Set([AGENT_ID]),
+    );
   });
 });

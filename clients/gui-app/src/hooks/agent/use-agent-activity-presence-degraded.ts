@@ -46,8 +46,21 @@ export type AgentActivityPresenceDegradedReason = "stream-down" | "cloud-down";
  * {@link PRESENCE_DEGRADED_GRACE_MS}, keyed on the REASON so a flip between the
  * two restarts the grace rather than inheriting the other's.
  */
-export function useAgentActivityPresenceDegraded(): AgentActivityPresenceDegradedReason | null {
-  const reason = useAgentActivityStore(selectPresenceDegradedReason);
+export function useAgentActivityPresenceDegraded(
+  /**
+   * The host whose activity view this surface is reporting on. The store is
+   * keyed by host now, so a bare read would union unrelated machines and let
+   * an idle remote host's dead stream amber a healthy Epic. `null` (the
+   * surface's host is not resolved yet) makes NO claim - the same rule the
+   * `cloudSyncStatus === null` arm below follows.
+   */
+  hostId: string | null,
+): AgentActivityPresenceDegradedReason | null {
+  const reason = useAgentActivityStore((state) =>
+    hostId === null
+      ? null
+      : selectPresenceDegradedReason(state.byHost.get(hostId) ?? null),
+  );
   const [sustained, setSustained] =
     useState<AgentActivityPresenceDegradedReason | null>(null);
   // Render-phase adjustment rather than an effect: React re-runs the render
@@ -67,14 +80,19 @@ export function useAgentActivityPresenceDegraded(): AgentActivityPresenceDegrade
   return reason !== null && sustained === reason ? reason : null;
 }
 
-function selectPresenceDegradedReason(state: {
-  readonly connectionStatus: StreamConnectionStatus;
-  readonly cloudSyncStatus: AgentActivityCloudSyncStatus | null;
-}): AgentActivityPresenceDegradedReason | null {
-  if (state.connectionStatus !== "open") return "stream-down";
+function selectPresenceDegradedReason(
+  // An absent slice is a host whose stream has never spoken - the same
+  // reading as a non-`open` one, and the state a freshly opened epoch sits in
+  // until its own session reports.
+  host: {
+    readonly connectionStatus: StreamConnectionStatus;
+    readonly cloudSyncStatus: AgentActivityCloudSyncStatus | null;
+  } | null,
+): AgentActivityPresenceDegradedReason | null {
+  if (host === null || host.connectionStatus !== "open") return "stream-down";
   if (
-    state.cloudSyncStatus === "reconnecting" ||
-    state.cloudSyncStatus === "disconnected"
+    host.cloudSyncStatus === "reconnecting" ||
+    host.cloudSyncStatus === "disconnected"
   ) {
     return "cloud-down";
   }

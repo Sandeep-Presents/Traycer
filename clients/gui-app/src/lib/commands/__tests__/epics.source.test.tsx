@@ -54,6 +54,10 @@ function historyResult(
     },
     worktreesByEpicId: new Map<string, readonly WorktreeHostEntryV12[]>(),
     chatHostFilterUnsupported: false,
+    // `null` = the host made no completeness statement about this page, which
+    // is the honest fixture value: the palette source under test never reads
+    // it, so claiming a definite answer here would be inventing evidence.
+    completeness: null,
   };
   return {
     data,

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
+import type { AgentActivityCloudSyncStatus } from "@traycer/protocol/host/agent/activity";
+import type { StreamConnectionStatus } from "@traycer-clients/shared/host-transport/i-stream-session";
 import { useAgentActivityPresenceDegraded } from "@/hooks/agent/use-agent-activity-presence-degraded";
 import {
   __resetAgentActivityStoreForTests,
@@ -7,6 +9,30 @@ import {
 } from "@/stores/agent-activity-store";
 
 const GRACE_MS = 2_000;
+/** The store is keyed by host, so every write and the hook name one. */
+const HOST_ID = "host-1";
+
+/**
+ * Writes THIS host's slice, creating it on first use. `byEpic` is irrelevant
+ * here - the reading under test is the health of the stream, not the union it
+ * carried.
+ */
+function setHostHealth(patch: {
+  readonly connectionStatus?: StreamConnectionStatus;
+  readonly cloudSyncStatus?: AgentActivityCloudSyncStatus | null;
+}): void {
+  useAgentActivityStore.setState((state) => {
+    const current = state.byHost.get(HOST_ID) ?? {
+      servedBy: null,
+      connectionStatus: "connecting" as StreamConnectionStatus,
+      cloudSyncStatus: null,
+      byEpic: new Map(),
+    };
+    const next = new Map(state.byHost);
+    next.set(HOST_ID, { ...current, ...patch });
+    return { byHost: next };
+  });
+}
 
 describe("useAgentActivityPresenceDegraded", () => {
   beforeEach(() => {
@@ -20,7 +46,9 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("stays null for the bootstrap 'connecting' status until the grace elapses, then reads 'stream-down'", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     expect(result.current).toBe(null);
 
@@ -36,7 +64,9 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("flips back to null immediately once the stream reports 'open'", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
       vi.advanceTimersByTime(GRACE_MS);
@@ -44,21 +74,23 @@ describe("useAgentActivityPresenceDegraded", () => {
     expect(result.current).toBe("stream-down");
 
     act(() => {
-      useAgentActivityStore.setState({ connectionStatus: "open" });
+      setHostHealth({ connectionStatus: "open" });
     });
     expect(result.current).toBe(null);
   });
 
   it("holds 'reconnecting' back for a fresh grace window after being open, then reads 'stream-down'", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({ connectionStatus: "open" });
+      setHostHealth({ connectionStatus: "open" });
     });
     expect(result.current).toBe(null);
 
     act(() => {
-      useAgentActivityStore.setState({ connectionStatus: "reconnecting" });
+      setHostHealth({ connectionStatus: "reconnecting" });
     });
     expect(result.current).toBe(null);
 
@@ -74,15 +106,17 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("never reads 'stream-down' when a close reopens within the grace window", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({ connectionStatus: "open" });
+      setHostHealth({ connectionStatus: "open" });
     });
     expect(result.current).toBe(null);
 
     act(() => {
-      useAgentActivityStore.setState({ connectionStatus: "closed" });
+      setHostHealth({ connectionStatus: "closed" });
     });
     act(() => {
       vi.advanceTimersByTime(GRACE_MS - 1);
@@ -90,7 +124,7 @@ describe("useAgentActivityPresenceDegraded", () => {
     expect(result.current).toBe(null);
 
     act(() => {
-      useAgentActivityStore.setState({ connectionStatus: "open" });
+      setHostHealth({ connectionStatus: "open" });
     });
     expect(result.current).toBe(null);
 
@@ -104,10 +138,12 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("holds 'reconnecting' cloudSyncStatus back while open, then reads 'cloud-down' after the grace", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({
+      setHostHealth({
         connectionStatus: "open",
         cloudSyncStatus: "reconnecting",
       });
@@ -126,10 +162,12 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("holds 'disconnected' cloudSyncStatus back while open, then reads 'cloud-down' after the grace", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({
+      setHostHealth({
         connectionStatus: "open",
         cloudSyncStatus: "disconnected",
       });
@@ -148,10 +186,12 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("stays null past the grace when open with cloudSyncStatus null - no claim is not degraded", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({
+      setHostHealth({
         connectionStatus: "open",
         cloudSyncStatus: null,
       });
@@ -165,10 +205,12 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("stays null while open with cloudSyncStatus 'connected'", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({
+      setHostHealth({
         connectionStatus: "open",
         cloudSyncStatus: "connected",
       });
@@ -182,10 +224,12 @@ describe("useAgentActivityPresenceDegraded", () => {
   });
 
   it("clears a sustained 'cloud-down' reading immediately once cloudSyncStatus returns to 'connected'", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({
+      setHostHealth({
         connectionStatus: "open",
         cloudSyncStatus: "reconnecting",
       });
@@ -196,16 +240,18 @@ describe("useAgentActivityPresenceDegraded", () => {
     expect(result.current).toBe("cloud-down");
 
     act(() => {
-      useAgentActivityStore.setState({ cloudSyncStatus: "connected" });
+      setHostHealth({ cloudSyncStatus: "connected" });
     });
     expect(result.current).toBe(null);
   });
 
   it("restarts the grace under 'stream-down' when the stream closes during a sustained 'cloud-down'", () => {
-    const { result } = renderHook(() => useAgentActivityPresenceDegraded());
+    const { result } = renderHook(() =>
+      useAgentActivityPresenceDegraded(HOST_ID),
+    );
 
     act(() => {
-      useAgentActivityStore.setState({
+      setHostHealth({
         connectionStatus: "open",
         cloudSyncStatus: "reconnecting",
       });
@@ -216,7 +262,7 @@ describe("useAgentActivityPresenceDegraded", () => {
     expect(result.current).toBe("cloud-down");
 
     act(() => {
-      useAgentActivityStore.setState({ connectionStatus: "closed" });
+      setHostHealth({ connectionStatus: "closed" });
     });
     // The reason flipped from 'cloud-down' to 'stream-down', which restarts
     // the grace - the reading must clear immediately rather than carry the
